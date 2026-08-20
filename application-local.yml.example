@@ -1,0 +1,42 @@
+# 复制为项目根目录下的 application-local.yml（该文件已加入 .gitignore，不会提交到 GitHub）
+# 或在系统中设置同名环境变量，可覆盖下列配置。
+
+spring:
+  ai:
+    dashscope:
+      api-key: your-dashscope-api-key
+    mcp:
+      client:
+        sse:
+          connections:
+            tencent-cls:
+              sse-endpoint: /sse/your-tencent-cls-endpoint
+            amap-maps:
+              sse-endpoint: /your-modelscope-id/sse
+
+dashscope:
+  api:
+    key: your-dashscope-api-key
+
+research-feed:
+  github-token: ""
+
+# Zilliz Cloud 向量数据库（免费托管，替代自建 Milvus）
+# 在 https://cloud.zilliz.com 创建集群后获取以下信息
+milvus:
+  uri: "https://your-cluster-id.serverless.ali-cn-hangzhou.zilliz.com.cn"
+  token: "your-zilliz-api-token"
+
+# 阿里云云监控 + 告警推送（复制到 application-local.yml 后填写真实值）
+server-monitor:
+  # 云监控（RAM 只读用户 AccessKey，用于服务器指标采集）
+  aliyun-access-key-id: "your-access-key-id"
+  aliyun-access-key-secret: "your-access-key-secret"
+  aliyun-region: cn-beijing
+  aliyun-instance-id: "i-xxxxxxxxxxxxxxxxx"
+  # 飞书/钉钉告警推送
+  feishu-alert:
+    enabled: true
+    webhook-url: "https://open.feishu.cn/open-apis/bot/v2/hook/your-token"
+    sign-secret: ""
+    disk-threshold-percent: 90
