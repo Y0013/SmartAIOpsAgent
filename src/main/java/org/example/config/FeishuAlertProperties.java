@@ -13,7 +13,7 @@ import java.time.Duration;
 public class FeishuAlertProperties {
 
     /** 是否启用定时巡检与飞书推送 */
-    private boolean enabled = false;
+    private boolean enabled = true;
 
     /** 飞书自定义机器人 Webhook 完整 URL（含 access_token） */
     private String webhookUrl = "";
