@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 
 /**
- * 课题组服务器监控飞书告警：定时检查云监控磁盘指标，超阈值经 Webhook 推送到飞书群。
+ * 课题组服务器监控飞书告警：定时检查云监控磁盘/内存指标，超阈值经 Webhook 推送到飞书群。
  */
 @Component
 @ConfigurationProperties(prefix = "server-monitor.feishu-alert")
@@ -25,6 +25,15 @@ public class FeishuAlertProperties {
 
     /** 根分区磁盘使用率超过该值（%）时触发告警 */
     private double diskThresholdPercent = 90.0;
+
+    /** 内存使用率超过该值（%）时触发告警；内存指标依赖 ECS 云监控插件（与磁盘空间利用率同源） */
+    private double memoryThresholdPercent = 85.0;
+
+    /**
+     * 内存连续超阈值的巡检次数达到该值才推送（过滤 GC/突发请求等瞬时尖峰，避免误报）；
+     * 磁盘增长缓慢，无需连击判定，仍为单次超阈值即告警。
+     */
+    private int consecutiveOverSamples = 2;
 
     /** 巡检间隔（秒） */
     private int checkIntervalSeconds = 300;
@@ -68,6 +77,22 @@ public class FeishuAlertProperties {
 
     public void setDiskThresholdPercent(double diskThresholdPercent) {
         this.diskThresholdPercent = diskThresholdPercent;
+    }
+
+    public double getMemoryThresholdPercent() {
+        return memoryThresholdPercent;
+    }
+
+    public void setMemoryThresholdPercent(double memoryThresholdPercent) {
+        this.memoryThresholdPercent = memoryThresholdPercent;
+    }
+
+    public int getConsecutiveOverSamples() {
+        return consecutiveOverSamples;
+    }
+
+    public void setConsecutiveOverSamples(int consecutiveOverSamples) {
+        this.consecutiveOverSamples = Math.max(1, consecutiveOverSamples);
     }
 
     public int getCheckIntervalSeconds() {

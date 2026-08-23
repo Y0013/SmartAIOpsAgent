@@ -185,11 +185,10 @@ curl -X POST http://localhost:9900/api/upload \
 
 | 类型 | 条件 | 说明 |
 |------|------|------|
-| 磁盘 | 根分区使用率 **≥ 90%** | 对应 `diskRootPercent` |
-| 内存 | 内存使用率 **≥ 50%** | 对应 `memoryPercent` |
-| 监控链路 | **云监控 / 网络不可达** | 隧道断开、9090 无响应或连续拉取失败时推送「监控断开」类告警 |
+| 磁盘 | 根分区使用率 **≥ 90%** | 对应 `diskRootPercent`，单次巡检超阈值即推送 |
+| 内存 | 内存使用率 **≥ 85%**，且**连续 2 次**巡检超阈值 | 对应 `memoryPercent`；连击判定过滤 GC/突发流量等瞬时尖峰 |
 
-> 处置步骤仍可结合 `disk_high_usage.md`、`memory_high_usage.md` 等运维文档；对话内也可用 `getLabServerRuntimeSnapshot` 查看即时数值。
+> 监控链路断开类告警为规划项，当前版本未实现。处置步骤仍可结合 `disk_high_usage.md`、`memory_high_usage.md` 等运维文档；对话内也可用 `getLabServerRuntimeSnapshot` 查看即时数值。
 
 #### 步骤 1：在飞书群中添加「自定义机器人」
 
@@ -223,18 +222,18 @@ server-monitor:
     webhook-url: "https://open.feishu.cn/open-apis/bot/v2/hook/你的token"
     sign-secret: ""                    # 若飞书启用了签名校验则填写
     disk-threshold-percent: 90         # 根分区磁盘 ≥ 该值（%）时告警
-    memory-threshold-percent: 50       # 内存使用率 ≥ 该值（%）时告警
-    network-disconnect-alert: true     # 云监控不可达时告警
+    memory-threshold-percent: 85       # 内存使用率 ≥ 该值（%）时告警
+    consecutive-over-samples: 2        # 内存连续 N 次巡检超阈值才推送，防瞬时尖峰误报
     check-interval-seconds: 300        # 巡检间隔（秒）
-    cooldown-minutes: 10               # 同类型告警推送成功后冷却时间（分钟）
+    cooldown-hours: 24                 # 同一告警键推送成功后 N 小时内不再重复推送
 ```
 
 2. 保证与 [§4](#4-服务器运维一键监控) 相同：**云监控可达**（本机常用 SSH 隧道 `9090`）、`server-monitor.mock-enabled: false`。
-3. 启动或重启应用：`make init` 或 `mvn spring-boot:run`。日志中出现 `飞书磁盘告警已启用` 表示配置生效；应用就绪后会 **立即巡检一次**，之后按间隔周期巡检。
+3. 启动或重启应用：`make init` 或 `mvn spring-boot:run`。日志中出现 `飞书磁盘/内存告警已启用` 表示配置生效；应用就绪后会 **立即巡检一次**，之后按间隔周期巡检。
 
 #### 步骤 5：群内告警与手机通知
 
-当满足上表任一条件且不在 **10 分钟**冷却期内时，机器人会在群内发送结构化告警（主机、指标数值、查询时间、处置文档提示等）。成员在手机上可收到飞书 **锁屏/通知栏** 提醒（需开启飞书通知权限）。
+当满足上表任一条件且不在冷却期内（默认 **24 小时**，`cooldown-hours` 可调）时，机器人会在群内发送结构化告警（主机、指标数值、查询时间、处置文档提示等）。成员在手机上可收到飞书 **锁屏/通知栏** 提醒（需开启飞书通知权限）。
 
 ![飞书群内告警消息](docs/images/13-feishu-alert-in-group.png)
 
@@ -625,10 +624,10 @@ server-monitor:
     enabled: false             # 敏感项请写在 application-local.yml 并设为 true
     webhook-url: ""
     disk-threshold-percent: 90
-    memory-threshold-percent: 50
-    network-disconnect-alert: true
+    memory-threshold-percent: 85
+    consecutive-over-samples: 2  # 内存连续 N 次超阈值才推送
     check-interval-seconds: 300
-    cooldown-minutes: 10       # 同类型告警冷却（分钟）
+    cooldown-hours: 24         # 同一告警键推送成功后冷却（小时）
 ```
 
 飞书 Webhook 与 `enabled: true` 建议只放在 **`application-local.yml`**（参考 `application-local.yml.example`），见 [§10](#10-飞书服务器监控告警推送)。
@@ -710,7 +709,7 @@ curl http://localhost:9900/api/server-monitor/snapshot
 |------|------|
 | 组内文档搜不到 | 确认 Milvus 已启动；`make upload` 或 `knowledge.bootstrap-index-on-startup` |
 | 服务器监控无数据 | 检查云监控 / `instance-regex`；或临时 `server-monitor.mock-enabled: true` |
-| 飞书未收到告警 | 确认 `application-local.yml` 中 `feishu-alert.enabled` 与 `webhook-url`；日志是否有「飞书磁盘告警已启用/已推送」；是否满足磁盘/内存阈值或监控断开条件；是否在 **10 分钟**冷却内；云监控隧道是否连通 |
+| 飞书未收到告警 | 确认 `application-local.yml` 中 `feishu-alert.enabled` 与 `webhook-url`；日志是否有「飞书磁盘/内存告警已启用/已推送」；磁盘是否单次超阈值、内存是否**连续**超阈值（需 ECS 已装云监控插件）；是否仍在冷却期内（默认 24 小时） |
 | 天气正常、路线失败 | 配置 `amap-maps` 的 MCP `sse-endpoint` |
 | AIOps 报告无日志证据 | 当前多为 `cls.mock-enabled` 演示数据；需接入 CLS MCP |
 | 上传文件其他会话也能看到 | 上传时是否传了 `sessionId`；`knowledge.session-scoped-uploads` 是否为 true |

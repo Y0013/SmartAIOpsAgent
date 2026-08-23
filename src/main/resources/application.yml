@@ -165,6 +165,8 @@ server-monitor:
     webhook-url: ""
     sign-secret: ""
     disk-threshold-percent: 90   # 磁盘告警阈值（%）- 测试用，原默认 90%
+    memory-threshold-percent: 85   # 内存告警阈值（%）；指标来自云监控 memory_usedutilization（需 ECS 云监控插件）
+    consecutive-over-samples: 2    # 内存连续 N 次巡检超阈值才推送，过滤瞬时尖峰防误报；磁盘仍单次即告警
     check-interval-seconds: 300   # 巡检间隔（秒），最短 60
     cooldown-hours: 24            # 告警成功后 N 小时内不再推送
     state-file: ./data/alert-state/feishu-disk-alert.json

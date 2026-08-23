@@ -40,3 +40,5 @@ server-monitor:
     webhook-url: "https://open.feishu.cn/open-apis/bot/v2/hook/your-token"
     sign-secret: ""
     disk-threshold-percent: 90
+    memory-threshold-percent: 85   # 内存告警阈值（%）
+    consecutive-over-samples: 2    # 内存连续 N 次超阈值才推送，防瞬时尖峰误报
