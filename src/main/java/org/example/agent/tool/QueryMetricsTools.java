@@ -33,7 +33,7 @@ public class QueryMetricsTools {
 
     @Autowired
     private ServerMonitorService serverMonitorService;
-
+    //是否启用 Mock 模式
     @Value("${prometheus.mock-enabled:false}")
     private boolean mockEnabled;
 
@@ -103,7 +103,7 @@ public class QueryMetricsTools {
                 "服务器 1 分钟平均负载超过 3，请关注进程排队情况", now);
         return alerts;
     }
-
+    //添加阈值告警到列表
     private void addThresholdAlert(List<SimplifiedAlert> alerts, Map<String, Object> snap,
                                    String metricKey, double threshold, String alertName,
                                    String description, String activeAt) {

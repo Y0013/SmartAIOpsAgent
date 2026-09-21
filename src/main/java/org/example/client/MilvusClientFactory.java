@@ -32,7 +32,7 @@ public class MilvusClientFactory {
 
     /**
      * 创建并初始化 Milvus 客户端
-     * 
+     *
      * 简化版本：直接连接并创建 collection
      * 
      * @return MilvusServiceClient 实例

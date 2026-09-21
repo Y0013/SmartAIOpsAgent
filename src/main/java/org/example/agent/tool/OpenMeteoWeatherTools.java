@@ -29,7 +29,9 @@ public class OpenMeteoWeatherTools {
 
     public static final String TOOL_GET_CITY_WEATHER_FORECAST = "getCityWeatherForecast";
 
+    //地理编码接口，用于将城市名称转换为经纬度坐标
     private static final String GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search";
+    //用上一步得到的经纬度，请求实况天气和多日预报数据
     private static final String FORECAST_URL = "https://api.open-meteo.com/v1/forecast";
     private static final String USER_AGENT = "SmartAIOpsAgent/1.0 (open-meteo.org)";
 
@@ -51,14 +53,17 @@ public class OpenMeteoWeatherTools {
         }
         int days = forecastDays == null ? 3 : Math.min(7, Math.max(1, forecastDays));
         try {
+            //调用地理编码接口，将城市名称转换为经纬度坐标
             JsonObject geo = geocodeFirst(cityOrPlace.strip());
             if (geo == null) {
                 return errorJson("No location found for: " + cityOrPlace);
             }
+            //从地理编码结果中提取经纬度坐标
             double lat = geo.get("latitude").getAsDouble();
             double lon = geo.get("longitude").getAsDouble();
+            //从地理编码结果中提取城市名称
             String label = geo.has("name") ? geo.get("name").getAsString() : cityOrPlace;
-
+            //用上一步得到的经纬度，请求实况天气和多日预报数据
             String url = FORECAST_URL + "?latitude=" + lat + "&longitude=" + lon
                     + "&timezone=auto"
                     + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m,precipitation"
@@ -71,15 +76,19 @@ public class OpenMeteoWeatherTools {
             out.addProperty("ok", true);
             out.addProperty("source", "Open-Meteo");
             out.addProperty("query", cityOrPlace);
+            //resolvedName — API 解析后的规范化城市名
             out.addProperty("resolvedName", label);
             out.addProperty("latitude", lat);
             out.addProperty("longitude", lon);
+            //实况天气
             if (root.has("current")) {
                 out.add("current", root.get("current"));
             }
+            //未来几天的预报
             if (root.has("daily")) {
                 out.add("daily", root.get("daily"));
             }
+            //单位说明对象
             if (root.has("current_units")) {
                 out.add("current_units", root.get("current_units"));
             }
@@ -93,6 +102,7 @@ public class OpenMeteoWeatherTools {
         }
     }
 
+    //调用地理编码接口，将城市名称转换为经纬度坐标
     private JsonObject geocodeFirst(String name) throws IOException {
         String enc = URLEncoder.encode(name, StandardCharsets.UTF_8);
         String url = GEOCODING_URL + "?name=" + enc + "&count=5&language=zh";
@@ -103,7 +113,7 @@ public class OpenMeteoWeatherTools {
         }
         return root.getAsJsonArray("results").get(0).getAsJsonObject();
     }
-
+    //调用Open-Meteo API，获取实况天气和多日预报数据
     private String httpGet(String url) throws IOException {
         Request request = new Request.Builder()
                 .url(url)
@@ -119,7 +129,7 @@ public class OpenMeteoWeatherTools {
             return body;
         }
     }
-
+    //构建错误json响应
     private static String errorJson(String message) {
         JsonObject o = new JsonObject();
         o.addProperty("ok", false);

@@ -52,6 +52,7 @@ public class ChatController {
     @Autowired
     private ChatService chatService;
 
+//它把内存中的对话状态持久化到本地 JSON 文件，让进程重启后能无缝恢复上下文
     @Autowired
     private ChatSessionPersistenceService sessionPersistence;
 

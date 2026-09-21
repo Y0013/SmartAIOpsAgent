@@ -148,11 +148,18 @@ public class InternalDocsTools {
 
     /**
      * 将检索结果格式化为带 {@code fragments[].body} 的 JSON，便于模型直接阅读正文（避免仅扫过 Lombok 序列化字段名）。
+     * fragment：每个文档的正文内容，截断至 {@code toolFragmentMaxChars} 字符。
      */
     private String buildToolResponseJson(List<VectorSearchService.SearchResult> searchResults) throws JsonProcessingException {
+        //取2000或toolFragmentMaxChars中的较大值，作为每条检索片段fragment的正文最大字符数
         int cap = Math.max(2000, toolFragmentMaxChars);
+        //构建json根节点
         ObjectNode root = objectMapper.createObjectNode();
         root.put("status", "ok");
+
+        //hint — 这是一条给 LLM 的提示语，引导模型优先阅读 fragments 数组中每条记录的 body 字段（正文），
+        // 而不是去猜测 metadata 里的文件名等 Lombok 序列化字段。
+        // 这很关键，因为如果没有这个 hint，模型可能会被 JSON 结构中的元数据字段分散注意力。
         root.put("hint", "请主要依据 fragments 数组中每条 body 的文本回答用户；metadata 含文件名与路径。");
         ArrayNode fragments = root.putArray("fragments");
         int rank = 0;
