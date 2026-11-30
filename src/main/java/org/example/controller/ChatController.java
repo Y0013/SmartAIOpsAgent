@@ -1,7 +1,5 @@
 package org.example.controller;
 
-import com.alibaba.cloud.ai.dashscope.api.DashScopeApi;
-import com.alibaba.cloud.ai.dashscope.chat.DashScopeChatModel;
 import com.alibaba.cloud.ai.graph.NodeOutput;
 import com.alibaba.cloud.ai.graph.OverAllState;
 import com.alibaba.cloud.ai.graph.agent.ReactAgent;
@@ -20,6 +18,7 @@ import org.example.service.ChatSessionPersistenceService.PersistedSession;
 import org.example.util.ChatImageCodec;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -124,9 +123,8 @@ public class ChatController {
                 List<Map<String, String>> history = session.getHistory();
                 logger.info("会话历史消息对数: {}", history.size() / 2);
 
-                // 创建 DashScope API 和 ChatModel
-                DashScopeApi dashScopeApi = chatService.createDashScopeApi();
-                DashScopeChatModel chatModel = chatService.createStandardChatModel(dashScopeApi);
+                // 创建 ChatModel（claude-sonnet-5-5，中转站）
+                ChatModel chatModel = chatService.createStandardChatModel();
 
                 // 记录可用工具
                 chatService.logAvailableTools();
@@ -152,7 +150,7 @@ public class ChatController {
 
                 // 更新会话历史；按需滚动摘要压缩后再持久化
                 session.addMessage(userTurnForHistory(request.getQuestion(), chatImages.size()), fullAnswer);
-                DashScopeChatModel summaryModel = chatService.createSummaryChatModel(dashScopeApi);
+                ChatModel summaryModel = chatService.createSummaryChatModel();
                 session.runRollingCompressionIfNeeded(chatMemoryProperties, summaryModel, chatService);
                 persistSession(session);
                 logger.info("已更新会话历史 - SessionId: {}, 当前消息对数: {}",
@@ -251,9 +249,8 @@ public class ChatController {
                 List<Map<String, String>> history = session.getHistory();
                 logger.info("ReactAgent 会话历史消息对数: {}", history.size() / 2);
 
-                // 创建 DashScope API 和 ChatModel
-                DashScopeApi dashScopeApi = chatService.createDashScopeApi();
-                DashScopeChatModel chatModel = chatService.createStandardChatModel(dashScopeApi);
+                // 创建 ChatModel（claude-sonnet-5-5，中转站）
+                ChatModel chatModel = chatService.createStandardChatModel();
 
                 // 记录可用工具
                 chatService.logAvailableTools();
@@ -339,7 +336,7 @@ public class ChatController {
                             
                             // 更新会话历史；按需滚动摘要压缩后再持久化
                             session.addMessage(userTurnForHistory(request.getQuestion(), chatImagesForStream.size()), fullAnswer);
-                            DashScopeChatModel summaryModel = chatService.createSummaryChatModel(dashScopeApi);
+                            ChatModel summaryModel = chatService.createSummaryChatModel();
                             session.runRollingCompressionIfNeeded(chatMemoryProperties, summaryModel, chatService);
                             persistSession(session);
                             logger.info("已更新会话历史 - SessionId: {}, 当前消息对数: {}", 
@@ -388,8 +385,7 @@ public class ChatController {
             try {
                 logger.info("收到 AI 智能运维请求 - 启动多 Agent 协作流程");
 
-                DashScopeApi dashScopeApi = chatService.createDashScopeApi();
-                DashScopeChatModel chatModel = chatService.createChatModel(dashScopeApi, 0.3, 8000, 0.9);
+                ChatModel chatModel = chatService.createChatModel(0.3, 8000);
 
                 ToolCallback[] toolCallbacks = chatService.getToolCallbacks();
 
@@ -800,7 +796,7 @@ public class ChatController {
          * 摘要记忆：当原文轮数超过配置的「最近 K 对」且超出部分不少于 N 对时，将最旧 N 对并入 {@link #rollingSummary} 并从列表移除。
          * 在锁内调用模型，避免与同会话并发读写交错。
          */
-        public void runRollingCompressionIfNeeded(ChatMemoryProperties props, DashScopeChatModel summarizerModel,
+        public void runRollingCompressionIfNeeded(ChatMemoryProperties props, ChatModel summarizerModel,
                                                   ChatService chatService) {
             if (props == null || !props.isSummaryCompressionEnabled() || summarizerModel == null || chatService == null) {
                 return;

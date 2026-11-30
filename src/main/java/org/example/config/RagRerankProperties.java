@@ -39,6 +39,18 @@ public class RagRerankProperties {
 
     private String compatibleUrl = "https://dashscope.aliyuncs.com/compatible-api/v1/reranks";
 
+    /**
+     * 重排序专用 API Key；留空时回退使用 dashscope.api.key。
+     * 接入第三方（如硅基流动 SiliconFlow）时在此填对方的 Key。
+     */
+    private String apiKey = "";
+
+    /**
+     * 请求格式：true=OpenAI 兼容格式 {model,query,documents,top_n}（百炼 compatible-api、SiliconFlow /v1/rerank 均为此格式）；
+     * false=百炼原生 text-rerank 格式；null=按模型名自动判断（qwen3-rerank→兼容格式）。
+     */
+    private Boolean compatibleMode = null;
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -111,7 +123,26 @@ public class RagRerankProperties {
         return Math.min(maxCandidates, finalTopK * mult);
     }
 
+    public String getApiKey() {
+        return apiKey;
+    }
+
+    public void setApiKey(String apiKey) {
+        this.apiKey = apiKey;
+    }
+
+    public Boolean getCompatibleMode() {
+        return compatibleMode;
+    }
+
+    public void setCompatibleMode(Boolean compatibleMode) {
+        this.compatibleMode = compatibleMode;
+    }
+
     public boolean useQwen3CompatibleApi() {
+        if (compatibleMode != null) {
+            return compatibleMode;
+        }
         String m = model == null ? "" : model.toLowerCase();
         return m.startsWith("qwen3-rerank") && !m.contains("vl");
     }

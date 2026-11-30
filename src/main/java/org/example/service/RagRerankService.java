@@ -34,10 +34,13 @@ public class RagRerankService {
     public RagRerankService(
             RagRerankProperties properties,
             ObjectMapper objectMapper,
-            @Value("${dashscope.api.key}") String apiKey) {
+            @Value("${dashscope.api.key}") String dashScopeApiKey) {
         this.properties = properties;
         this.objectMapper = objectMapper;
-        this.apiKey = apiKey;
+        // rerank 专用 Key 优先（如硅基流动），未配置时回退 DashScope
+        this.apiKey = (properties.getApiKey() != null && !properties.getApiKey().isBlank())
+                ? properties.getApiKey().trim()
+                : dashScopeApiKey;
         this.restClient = RestClient.builder().build();
     }
 

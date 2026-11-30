@@ -1,8 +1,5 @@
 package org.example.service;
 
-import com.alibaba.cloud.ai.dashscope.api.DashScopeApi;
-import com.alibaba.cloud.ai.dashscope.chat.DashScopeChatModel;
-import com.alibaba.cloud.ai.dashscope.chat.DashScopeChatOptions;
 import com.alibaba.cloud.ai.graph.agent.ReactAgent;
 import com.alibaba.cloud.ai.graph.exception.GraphRunnerException;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -22,7 +19,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.content.Media;
+import org.springframework.ai.openai.api.OpenAiApi;
+import org.springframework.ai.openai.OpenAiChatModel;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -95,82 +96,63 @@ public class ChatService {
     @Autowired
     private ProjectSkillLoader projectSkillLoader;
 
-    @Value("${spring.ai.dashscope.api-key}")
-    private String dashScopeApiKey;
+    @Value("${spring.ai.openai.api-key}")
+    private String relayApiKey;
 
-    @Value("${spring.ai.dashscope.chat.options.model:qwen3-vl-plus}")
-    private String dashScopeChatModel;
+    @Value("${spring.ai.openai.base-url:https://chunxiao.ai}")
+    private String relayBaseUrl;
 
-    @Value("${spring.ai.dashscope.chat.options.max-tokens:4096}")
-    private int dashScopeChatMaxTokens;
+    @Value("${spring.ai.openai.chat.options.model:claude-sonnet-5-5}")
+    private String chatModelName;
 
-    /**
-     * 通义 VL 多模态对话须走该 path；仍走文本 path 时服务端会返回 {@code InvalidParameter: url error, please check url}。
-     * @see <a href="https://help.aliyun.com/zh/model-studio/error-code#error-url">阿里云错误码说明</a>
-     */
-    private static final String DASHSCOPE_MULTIMODAL_COMPLETIONS_PATH =
-            "/api/v1/services/aigc/multimodal-generation/generation";
-
-    /** 当前配置的模型名是否为 DashScope 视觉/多模态（需 multimodal-generation 端点）。 */
-    public static boolean isVisionDashScopeModelName(String model) {
-        if (model == null || model.isBlank()) {
-            return false;
-        }
-        String m = model.trim().toLowerCase(Locale.ROOT);
-        return m.contains("-vl") || m.contains("vl-") || m.contains("qwen-vl");
-    }
+    @Value("${spring.ai.openai.chat.options.max-tokens:4096}")
+    private int chatMaxTokens;
 
     /**
-     * 创建 DashScope API 实例
+     * 创建指向中转站（chunxiao.ai，OpenAI 兼容协议）的 API 实例。
+     * 注意：仅替换对话模型；Embedding 仍走 DashScope（中转站无 embedding 模型）。
      */
-    public DashScopeApi createDashScopeApi() {
-        String model = (dashScopeChatModel == null || dashScopeChatModel.isBlank())
-                ? DashScopeChatModel.DEFAULT_MODEL_NAME
-                : dashScopeChatModel.trim();
-        DashScopeApi.Builder b = DashScopeApi.builder().apiKey(dashScopeApiKey);
-        if (isVisionDashScopeModelName(model)) {
-            b.completionsPath(DASHSCOPE_MULTIMODAL_COMPLETIONS_PATH);
-        }
-        return b.build();
+    public OpenAiApi createRelayApi() {
+        return OpenAiApi.builder()
+                .baseUrl(relayBaseUrl)
+                .apiKey(relayApiKey)
+                .build();
     }
 
     /**
      * 创建 ChatModel
      * @param temperature 控制随机性 (0.0-1.0)
-     * @param maxToken 最大输出长度
-     * @param topP 核采样参数
+     * @param maxToken 最大输出长度（Claude 系必填，必须 > 0）
      */
-    public DashScopeChatModel createChatModel(DashScopeApi dashScopeApi, double temperature, int maxToken, double topP) {
-        String model = (dashScopeChatModel == null || dashScopeChatModel.isBlank())
-                ? DashScopeChatModel.DEFAULT_MODEL_NAME
-                : dashScopeChatModel.trim();
-        int maxTok = maxToken > 0 ? maxToken : dashScopeChatMaxTokens;
-        var opt = DashScopeChatOptions.builder()
-                .withModel(model)
-                .withTemperature(temperature)
-                .withMaxToken(maxTok)
-                .withTopP(topP);
-        if (isVisionDashScopeModelName(model)) {
-            opt.withMultiModel(true);
-        }
-        return DashScopeChatModel.builder()
-                .dashScopeApi(dashScopeApi)
-                .defaultOptions(opt.build())
+    public ChatModel createChatModel(double temperature, int maxToken) {
+        String model = (chatModelName == null || chatModelName.isBlank())
+                ? "claude-sonnet-5-5"
+                : chatModelName.trim();
+        int maxTok = maxToken > 0 ? maxToken : chatMaxTokens;
+        // 注意：Claude 系模型不建议同时传 temperature 与 top_p（Anthropic 原生 API 会拒绝），这里只传 temperature
+        OpenAiChatOptions options = OpenAiChatOptions.builder()
+                .model(model)
+                .temperature(temperature)
+                .maxTokens(maxTok)
+                .build();
+        return OpenAiChatModel.builder()
+                .openAiApi(createRelayApi())
+                .defaultOptions(options)
                 .build();
     }
 
     /**
      * 创建标准对话 ChatModel（默认参数）
      */
-    public DashScopeChatModel createStandardChatModel(DashScopeApi dashScopeApi) {
-        return createChatModel(dashScopeApi, 0.7, dashScopeChatMaxTokens, 0.9);
+    public ChatModel createStandardChatModel() {
+        return createChatModel(0.7, chatMaxTokens);
     }
 
     /** 供 AI Ops 等与主对话共用模型名 */
-    public String getDashScopeChatModel() {
-        return dashScopeChatModel != null && !dashScopeChatModel.isBlank()
-                ? dashScopeChatModel.trim()
-                : DashScopeChatModel.DEFAULT_MODEL_NAME;
+    public String getChatModelName() {
+        return chatModelName != null && !chatModelName.isBlank()
+                ? chatModelName.trim()
+                : "claude-sonnet-5-5";
     }
 
     /**
@@ -291,8 +273,8 @@ public class ChatService {
     /**
      * 供摘要记忆使用：较低温度、较短输出，避免与主对话同额 max_tokens。
      */
-    public DashScopeChatModel createSummaryChatModel(DashScopeApi dashScopeApi) {
-        return createChatModel(dashScopeApi, 0.2, 1536, 0.9);
+    public ChatModel createSummaryChatModel() {
+        return createChatModel(0.2, 1536);
     }
 
     private static final String ROLLING_SUMMARY_SYSTEM = """
@@ -305,7 +287,7 @@ public class ChatService {
      * @return 合并后的摘要；失败时返回 null（调用方应中止压缩循环以免丢消息）
      */
     @Nullable
-    public String summarizeRollingSegment(DashScopeChatModel model, @Nullable String existingSummary, String dialogBatch) {
+    public String summarizeRollingSegment(ChatModel model, @Nullable String existingSummary, String dialogBatch) {
         if (model == null || dialogBatch == null || dialogBatch.isBlank()) {
             return null;
         }
@@ -392,11 +374,11 @@ public class ChatService {
      * @param systemPrompt 系统提示词
      * @return 配置好的 ReactAgent
      */
-    public ReactAgent createReactAgent(DashScopeChatModel chatModel, String systemPrompt) {
+    public ReactAgent createReactAgent(ChatModel chatModel, String systemPrompt) {
         return createReactAgent(chatModel, systemPrompt, null);
     }
 
-    public ReactAgent createReactAgent(DashScopeChatModel chatModel, String systemPrompt,
+    public ReactAgent createReactAgent(ChatModel chatModel, String systemPrompt,
                                        @Nullable String chatSessionIdForRag) {
         return ReactAgent.builder()
                 .name("intelligent_assistant")

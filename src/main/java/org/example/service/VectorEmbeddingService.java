@@ -7,20 +7,30 @@ import com.alibaba.dashscope.embeddings.TextEmbeddingOutput;
 import com.alibaba.dashscope.embeddings.TextEmbeddingResultItem;
 import com.alibaba.dashscope.exception.NoApiKeyException;
 import com.alibaba.dashscope.utils.Constants;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
 
 import jakarta.annotation.PostConstruct;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 向量嵌入服务
- * 使用阿里云 DashScope Text Embedding API
+ * 默认使用阿里云 DashScope Text Embedding API；
+ * 配置 embedding.provider=openai 时切换到任意 OpenAI 兼容端点（如硅基流动 BAAI/bge-m3）。
+ * 注意：更换 embedding 模型后向量空间改变，必须重建全量索引（重启自动重建 aiops-docs，
+ * 会话级上传需重新上传），且新模型维度须与 Milvus 集合维度一致（当前 1024）。
  */
 @Service
 public class VectorEmbeddingService {
@@ -33,36 +43,62 @@ public class VectorEmbeddingService {
     @Value("${dashscope.embedding.model}")
     private String model;
 
+    /** dashscope（默认）或 openai（任意 OpenAI 兼容端点） */
+    @Value("${embedding.provider:dashscope}")
+    private String provider;
+
+    @Value("${embedding.openai.base-url:https://api.siliconflow.cn}")
+    private String openAiBaseUrl;
+
+    @Value("${embedding.openai.api-key:}")
+    private String openAiApiKey;
+
+    @Value("${embedding.openai.model:BAAI/bge-m3}")
+    private String openAiModel;
+
     private TextEmbedding textEmbedding;
+    private final RestClient restClient = RestClient.builder().build();
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    private boolean useOpenAiCompatible() {
+        return "openai".equalsIgnoreCase(provider == null ? "" : provider.trim());
+    }
 
     @PostConstruct
     public void init() {
+        if (useOpenAiCompatible()) {
+            if (openAiApiKey == null || openAiApiKey.isBlank()) {
+                throw new IllegalStateException("embedding.provider=openai 但未配置 embedding.openai.api-key");
+            }
+            logger.info("Embedding 服务初始化完成（OpenAI 兼容模式）: {} @ {}", openAiModel, openAiBaseUrl);
+            return;
+        }
         // 验证 API Key
         if (apiKey == null || apiKey.trim().isEmpty() || apiKey.equals("your-api-key-here")) {
             logger.error("API Key 未正确配置！当前值: {}", apiKey);
             throw new IllegalStateException("请设置环境变量 DASHSCOPE_API_KEY 或在 application.yml 中配置正确的 API Key");
         }
-        
+
         // 打印 API Key 前缀用于调试（不打印完整 Key 保证安全）
-        String maskedKey = apiKey.length() > 8 ? 
-            apiKey.substring(0, 8) + "..." + apiKey.substring(apiKey.length() - 4) : 
+        String maskedKey = apiKey.length() > 8 ?
+            apiKey.substring(0, 8) + "..." + apiKey.substring(apiKey.length() - 4) :
             "***";
         logger.info("API Key 已加载: {}", maskedKey);
-        
+
         // 设置全局 API Key（确保设置成功）
         Constants.apiKey = apiKey;
-        
+
         // 验证 API Key 是否设置成功
         if (Constants.apiKey == null || Constants.apiKey.isEmpty()) {
             logger.error("Constants.apiKey 设置失败！");
             throw new IllegalStateException("API Key 设置到 Constants 失败");
         }
-        
+
         logger.info("Constants.apiKey 已设置: {}", Constants.apiKey.substring(0, Math.min(8, Constants.apiKey.length())) + "...");
-        
+
         // 创建 TextEmbedding 实例
         textEmbedding = new TextEmbedding();
-        
+
         logger.info("阿里云 DashScope Embedding 服务初始化完成，模型: {}", model);
     }
 
@@ -78,6 +114,13 @@ public class VectorEmbeddingService {
             if (content == null || content.trim().isEmpty()) {
                 logger.warn("内容为空，无法生成向量");
                 throw new IllegalArgumentException("内容不能为空");
+            }
+
+            if (useOpenAiCompatible()) {
+                List<List<Float>> out = embedViaOpenAiCompatible(Collections.singletonList(content));
+                logger.info("成功生成向量嵌入(OpenAI兼容), 内容长度: {} 字符, 向量维度: {}",
+                        content.length(), out.get(0).size());
+                return out.get(0);
             }
 
             logger.debug("开始生成向量嵌入, 内容长度: {} 字符", content.length());
@@ -155,6 +198,13 @@ public class VectorEmbeddingService {
                 return Collections.emptyList();
             }
 
+            if (useOpenAiCompatible()) {
+                List<List<Float>> out = embedViaOpenAiCompatible(contents);
+                logger.info("成功批量生成向量嵌入(OpenAI兼容), 数量: {}, 维度: {}",
+                        out.size(), out.isEmpty() ? 0 : out.get(0).size());
+                return out;
+            }
+
             logger.info("开始批量生成向量嵌入, 数量: {}", contents.size());
             
             // 确保 API Key 已设置
@@ -212,12 +262,68 @@ public class VectorEmbeddingService {
 
     /**
      * 生成查询向量
-     * 
+     *
      * @param query 查询文本
      * @return 向量嵌入
      */
     public List<Float> generateQueryVector(String query) {
         return generateEmbedding(query);
+    }
+
+    /**
+     * 调用 OpenAI 兼容端点（POST {base-url}/v1/embeddings）批量生成向量。
+     * 响应格式：{"data":[{"index":0,"embedding":[...]}]}；按 index 排序保证与输入顺序一致。
+     */
+    private List<List<Float>> embedViaOpenAiCompatible(List<String> contents) {
+        try {
+            Map<String, Object> req = new LinkedHashMap<>();
+            req.put("model", openAiModel);
+            req.put("input", contents);
+            String body = objectMapper.writeValueAsString(req);
+
+            String base = openAiBaseUrl.endsWith("/")
+                    ? openAiBaseUrl.substring(0, openAiBaseUrl.length() - 1)
+                    : openAiBaseUrl;
+            String responseBody = restClient.post()
+                    .uri(base + "/v1/embeddings")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + openAiApiKey)
+                    .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                    .body(body)
+                    .retrieve()
+                    .body(String.class);
+
+            if (responseBody == null || responseBody.isBlank()) {
+                throw new IllegalStateException("embedding 端点返回空响应");
+            }
+            JsonNode root = objectMapper.readTree(responseBody);
+            JsonNode data = root.path("data");
+            if (!data.isArray() || data.isEmpty()) {
+                throw new IllegalStateException("embedding 响应缺少 data 数组: " + responseBody.substring(0, Math.min(200, responseBody.length())));
+            }
+            List<List<Float>> out = new ArrayList<>(Collections.nCopies(data.size(), null));
+            for (JsonNode item : data) {
+                int idx = item.path("index").asInt(0);
+                JsonNode emb = item.path("embedding");
+                List<Float> vec = new ArrayList<>(emb.size());
+                for (JsonNode v : emb) {
+                    vec.add((float) v.asDouble());
+                }
+                if (idx >= 0 && idx < out.size()) {
+                    out.set(idx, vec);
+                } else {
+                    out.set(0, vec);
+                }
+            }
+            for (int i = 0; i < out.size(); i++) {
+                if (out.get(i) == null) {
+                    throw new IllegalStateException("embedding 响应缺少 index=" + i + " 的向量");
+                }
+            }
+            return out;
+        } catch (Exception e) {
+            logger.error("OpenAI 兼容 embedding 调用失败", e);
+            throw new RuntimeException("生成向量嵌入失败(OpenAI兼容): " + e.getMessage(), e);
+        }
     }
 
     /**

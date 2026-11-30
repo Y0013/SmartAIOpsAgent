@@ -77,11 +77,20 @@ spring:
       cache:
         period: 0s
   ai:
+    # 主对话模型：chunxiao.ai 中转站（OpenAI 兼容协议）的 claude-sonnet-5-5
+    # 密钥写在 application-local.yml 的 spring.ai.openai.api-key（勿提交）
+    openai:
+      api-key: ${CHAT_RELAY_API_KEY:}
+      base-url: https://chunxiao.ai
+      chat:
+        options:
+          model: claude-sonnet-5-5
+          max-tokens: 4096
+    # DashScope 仅保留 Embedding（text-embedding-v4）与 MCP 高德鉴权使用；对话已切走
     dashscope:
       api-key: ${DASHSCOPE_API_KEY:}
       chat:
         options:
-          # 主对话模型（多模态识图请使用带 vl 的模型，如 qwen3-vl-plus）
           model: qwen3-vl-plus
           max-tokens: 4096
           timeout: 180000  # 超时时间180秒（3分钟）
@@ -111,6 +120,18 @@ dashscope:
   embedding:
     model: text-embedding-v4  # 阿里云文本向量化模型  0.7元/百万token
 
+# Embedding 备用通道（OpenAI 兼容端点，推荐硅基流动 BAAI/bge-m3，免费且同为 1024 维）
+# 切换步骤：1) application-local.yml 填 embedding.openai.api-key
+#          2) 此处 provider 改为 openai
+#          3) 重启（启动会自动重建 aiops-docs 索引；会话上传文件需重新上传）
+# 注意：不同 embedding 模型的向量空间不兼容，切换后旧向量不可复用！
+embedding:
+  provider: dashscope   # dashscope | openai
+  openai:
+    base-url: https://api.siliconflow.cn
+    api-key: ""          # 敏感，建议写在 application-local.yml
+    model: BAAI/bge-m3
+
 # 文档分片配置
 document:
   chunk:
@@ -132,7 +153,11 @@ rag:
     max-lexical-terms: 8
     min-term-length: 2
     vector-weight: 0.55
-  # 召回后重排序（百炼 text-rerank）；关闭后仅按向量相似度排序
+  # 召回后重排序；关闭后仅按向量相似度排序
+  # 备用通道（硅基流动 BAAI/bge-reranker-v2-m3，免费）：在 application-local.yml 配置
+  #   rag.rerank.api-key / rag.rerank.model: BAAI/bge-reranker-v2-m3
+  #   rag.rerank.compatible-url: https://api.siliconflow.cn/v1/rerank
+  #   rag.rerank.compatible-mode: true / rag.rerank.instruct: ""（置空）
   rerank:
     enabled: true
     model: qwen3-rerank
