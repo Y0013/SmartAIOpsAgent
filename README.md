@@ -22,10 +22,10 @@ SmartAIOpsAgent 是一个面向课题组场景，在 RAG 与多种实用工具�
 - ✅ **RAG 问答**: 混合检索 + Rerank + 多轮对话 + SSE 流式输出
 - ✅ **组内知识库**: `aiops-docs`（成员、成果、项目、运维处置）+ 会话内上传隔离
 - ✅ **服务器监控**: 阿里云云监控即时快照（CPU/内存/负载/磁盘/网络）
-- ✅ **飞书告警推送**: 磁盘/内存超阈值、阿里云云监控不可达时自动推送到飞书群/手机（**10 分钟**冷却，Webhook 配在本地配置）
+- ✅ **飞书告警推送**: 磁盘/内存超阈值时自动推送到飞书群/手机（默认 **24 小时**冷却，可调；Webhook 配在本地配置）
 - ✅ **AIOps 运维**: 多 Agent 协作 + 告警/日志/文档联动 + 自动报告
 - ✅ **天气查询**: Open-Meteo（免 Key，工具 `getCityWeatherForecast`）
-- ✅ **地图与路线**: 魔搭 Hosted 高德 MCP（驾车/步行/POI/周边等）
+- ✅ **地图与路线**: 百炼 MCP 广场高德地图（Streamable HTTP；驾车/步行/POI/周边等）
 - ✅ **文献聚合**: 最近一周 arXiv + GitHub 相关条目
 - ✅ **会话管理**: JSON 持久化、历史列表、可选滚动摘要
 - ✅ **Web 界面**: Vue 风格静态页 + RESTful API
@@ -65,7 +65,7 @@ SmartAIOpsAgent 是一个面向课题组场景，在 RAG 与多种实用工具�
 
 ### 2. 高德地图路线规划（MCP）
 
-通过魔搭 Hosted **高德 MCP**（`amap-maps`）查询坐标与地铁路线。需在 `application-local.yml` 配置 `spring.ai.mcp.client.sse.connections.amap-maps.sse-endpoint`。
+通过百炼 MCP 广场 **高德地图**（`amap-maps`，Streamable HTTP）查询坐标与地铁路线。需在 `application-local.yml` 配置 `spring.ai.mcp.client.streamable-http.connections.amap-maps.endpoint`。
 
 ![高德路线规划](docs/images/02-amap-route-mcp.png)
 
@@ -95,15 +95,18 @@ SmartAIOpsAgent 是一个面向课题组场景，在 RAG 与多种实用工具�
 
 **前置**：
 
-1. 实验室机 `<LAB_SERVER_IP>` 上阿里云云监控已运行；
-2. 在 **Windows 本机** 保持 SSH 隧道（不要只在服务器里 ssh）：
+1. 被监控的阿里云 ECS 已安装**云监控插件**（内存、磁盘等指标依赖插件上报）；
+2. 创建具备云监控只读权限的 **RAM 子账号**（授权 `AliyunCloudMonitorReadOnlyAccess`），在 `application-local.yml` 配置：
 
-```powershell
-ssh -N -L 9090:127.0.0.1:9090 <SSH_USER>@<LAB_SERVER_IP>
+```yaml
+server-monitor:
+  aliyun-access-key-id: "你的RAM只读账号AK"
+  aliyun-access-key-secret: "你的RAM只读账号SK"
+  aliyun-region: cn-beijing            # ECS 所在地域
+  aliyun-instance-id: "i-xxxxxxxxxxxxxxxxx"
 ```
 
-3. `curl.exe http://127.0.0.1:9090/-/healthy` 返回 Healthy；
-4. `application.yml` 中 `server-monitor.instance-regex` 与云监控实例里的 `instance` 一致（如 `<LAB_SERVER_IP>:9100`，以实例页实际值为准）。
+3. `server-monitor.mock-enabled: false`（`true` 时返回演示数据，可用于无云环境演示）。
 
 **接口**：`GET /api/server-monitor/snapshot`
 
@@ -117,7 +120,7 @@ ssh -N -L 9090:127.0.0.1:9090 <SSH_USER>@<LAB_SERVER_IP>
 
 **示例提问**：「我们服务器现在情况如何，有什么要处理的？」
 
-**说明**：数值以阿里云云监控快照为准；清理步骤以 `disk_high_usage.md` 等文档为准。需与 [§4](#4-服务器运维一键监控) 相同的前置（隧道 + 云监控）。
+**说明**：数值以阿里云云监控快照为准；清理步骤以 `disk_high_usage.md` 等文档为准。需与 [§4](#4-服务器运维一键监控) 相同的前置（云监控凭据 + ECS 插件）。
 
 ---
 
@@ -179,7 +182,7 @@ curl -X POST http://localhost:9900/api/upload \
 
 ### 10. 飞书服务器监控告警推送
 
-应用在后台定时拉取云监控指标（与 [§4 服务器监控面板](#4-服务器运维一键监控) 同源），通过飞书自定义机器人 Webhook 向群推送告警；**同一告警类型成功推送后 10 分钟内不重复发送**。无需单独安装 Alertmanager。
+应用在后台定时拉取云监控指标（与 [§4 服务器监控面板](#4-服务器运维一键监控) 同源），通过飞书自定义机器人 Webhook 向群推送告警；**同一告警类型成功推送后，冷却期内不重复发送**（默认 24 小时，`cooldown-hours` 可调）。无需单独安装 Alertmanager。
 
 **告警触发条件（默认）**
 
@@ -228,7 +231,7 @@ server-monitor:
     cooldown-hours: 24                 # 同一告警键推送成功后 N 小时内不再重复推送
 ```
 
-2. 保证与 [§4](#4-服务器运维一键监控) 相同：**云监控可达**（本机常用 SSH 隧道 `9090`）、`server-monitor.mock-enabled: false`。
+2. 保证与 [§4](#4-服务器运维一键监控) 相同：**云监控凭据已配置**、`server-monitor.mock-enabled: false`。
 3. 启动或重启应用：`make init` 或 `mvn spring-boot:run`。日志中出现 `飞书磁盘/内存告警已启用` 表示配置生效；应用就绪后会 **立即巡检一次**，之后按间隔周期巡检。
 
 #### 步骤 5：群内告警与手机通知
@@ -245,9 +248,9 @@ server-monitor:
 |------|----------|
 | 磁盘 | `【服务器告警】根分区磁盘使用率过高` |
 | 内存 | `【服务器告警】内存使用率过高` |
-| 监控断开 | `【服务器告警】阿里云云监控不可达（网络/隧道断开）` |
+| 监控断开 | `【服务器告警】阿里云云监控不可达`（规划项，当前版本未实现） |
 
-正文均含：主机 IP、当前指标、阈值、查询时间、相关运维文档提示，以及 **10 分钟内不重复推送** 说明。
+正文均含：主机 IP、当前指标、阈值、查询时间、相关运维文档提示，以及 **冷却期内不重复推送**（默认 24 小时）说明。
 
 **与面板/对话的关系**：
 
@@ -298,7 +301,7 @@ curl -X POST http://localhost:9900/api/upload \
 
 #### 方式一：Web「服务器监控」面板（推荐快速查看）
 
-1. 配置云监控与 `node_exporter`，并在 `application.yml` 中设置 `server-monitor`（见下方 [服务器监控配置](#服务器监控配置)）。
+1. 在 `application-local.yml` 配置云监控凭据（RAM 只读账号 + ECS 实例 ID），并确保 ECS 已安装云监控插件（见下方 [服务器监控配置](#服务器监控配置)）。
 2. 打开 `http://localhost:9900`，点击侧栏或顶栏 **「服务器监控」**。
 3. 面板调用 `GET /api/server-monitor/snapshot`，展示 CPU、内存、1 分钟负载、根分区磁盘、网络收发等，并按 `refresh-seconds` 自动刷新。
 
@@ -319,7 +322,7 @@ Agent 会调用 **`getLabServerRuntimeSnapshot`**（与上述接口同源），�
 | 工具 / 接口 | 含义 |
 |-------------|------|
 | `getLabServerRuntimeSnapshot` / `/api/server-monitor/snapshot` | **当前** 主机资源快照（CPU%、内存%、负载、磁盘% 等） |
-| `queryPrometheusAlerts` | 云监控 **正在触发的告警规则** 列表 |
+| `queryPrometheusAlerts` | 由云监控快照按阈值推导的**活跃告警**列表（历史工具名，已不接 Prometheus） |
 
 二者不可混用：问「内存占用多少」应看快照；问「有哪些活跃告警」应查告警工具。
 
@@ -327,7 +330,7 @@ Agent 会调用 **`getLabServerRuntimeSnapshot`**（与上述接口同源），�
 
 #### 方式三：飞书监控告警（主动推送）
 
-磁盘 **≥90%**、内存 **≥50%**，或 **云监控/网络不可达** 时自动推送到飞书群/手机；同类型告警 **10 分钟**冷却。配置与分步截图见 **[§10 飞书服务器监控告警推送](#10-飞书服务器监控告警推送)**。Webhook 仅写在 `application-local.yml`，勿提交仓库。
+磁盘 **≥90%**（单次超阈值）、内存 **≥85%**（**连续 2 次**巡检超阈值）时自动推送到飞书群/手机；同类型告警默认 **24 小时**冷却（`cooldown-hours` 可调）。配置与分步截图见 **[§10 飞书服务器监控告警推送](#10-飞书服务器监控告警推送)**。Webhook 仅写在 `application-local.yml`，勿提交仓库。
 
 ---
 
@@ -368,7 +371,7 @@ curl -N -X POST http://localhost:9900/api/ai_ops \
 
 #### 前置条件与说明
 
-1. **云监控**：server-monitor 配置指向可访问的监控服务；无真实环境时可设 `prometheus.mock-enabled: true` 或依赖 `fallback-mock-on-error` 使用演示告警。
+1. **云监控**：`server-monitor` 的 RAM 凭据与实例 ID 已配置（告警由云监控快照按阈值推导）；无真实环境时可设 `prometheus.mock-enabled: true` 或依赖 `fallback-mock-on-error` 使用演示告警。
 2. **向量库**：`aiops-docs` 已索引（`make init` 或启动时 `knowledge.bootstrap-index-on-startup: true`）。
 3. **日志**：当前 `QueryLogsTools` 在 `cls.mock-enabled: true` 时返回模拟日志；对接真实 CLS 后改为 `false` 并配置腾讯云 MCP。
 4. **诚实性**：连续多次工具失败时，报告会在结论中说明原因，不会编造指标。
@@ -393,7 +396,7 @@ Agent **必须先调用工具** 再回答，禁止编造具体℃、风力等数
 
 ### 旅游路线 / 地图 / POI（高德 MCP）
 
-驾车、步行、骑行、公交路线，地点搜索、周边 POI、测距、导航等，通过 **魔搭 MCP 广场 Hosted SSE** 接入的高德地图服务（连接名 `amap-maps`）。
+驾车、步行、骑行、公交路线，地点搜索、周边 POI、测距、导航等，通过 **百炼 MCP 广场（Streamable HTTP）** 接入的高德地图服务（连接名 `amap-maps`）。
 
 **示例提问**
 
@@ -404,7 +407,7 @@ Agent **必须先调用工具** 再回答，禁止编造具体℃、风力等数
 **配置（必做其一）**
 
 1. 复制 `application-local.yml.example` → `application-local.yml`（已 gitignore）。
-2. 填写 `spring.ai.mcp.client.sse.connections.amap-maps.sse-endpoint`（魔搭 Hosted 分配的路径）。
+2. 填写 `spring.ai.mcp.client.streamable-http.connections.amap-maps.endpoint`（百炼 MCP 广场分配的地址）。
 3. 或通过环境变量：`MCP_AMAP_SSE_ENDPOINT`。
 
 未配置 MCP 时，地图类问题可能无法调用工具；天气仍可用 Open-Meteo。
@@ -454,10 +457,13 @@ curl -X POST http://localhost:9900/api/research-feed/more \
 | Java | 17 | 开发语言 |
 | Spring Boot | 3.2.0 | 应用框架 |
 | Spring AI | - | AI Agent 框架 |
-| DashScope | 2.17.0 | 阿里云大模型 / Embedding / Rerank |
-| Milvus | 2.6.10 | 向量数据库 |
+| 对话模型中转站 | - | OpenAI 兼容协议，主对话 `claude-sonnet-5-5`（`CHAT_RELAY_API_KEY`） |
+| DashScope | 2.17.0 | Embedding `text-embedding-v4` / 多模态 `qwen3-vl-plus` |
+| 硅基流动 SiliconFlow | - | Rerank `BAAI/bge-reranker-v2-m3`（当前生效）、Embedding 备用通道 |
+| Milvus | 2.6.10 | 向量数据库（自建或 Zilliz Cloud 托管） |
+| 阿里云云监控 CMS | 9.0.10 | 服务器指标采集（替代原 Prometheus 方案） |
 | Open-Meteo | - | 天气（免 Key） |
-| 高德 MCP | - | 路线 / POI（魔搭 Hosted SSE） |
+| 高德 MCP | - | 路线 / POI（百炼 MCP 广场，Streamable HTTP） |
 
 ## 📦 核心模块
 
@@ -560,15 +566,17 @@ POST /api/research-feed/more    # Body: {"sessionId":"..."}
 ### 环境变量与本地文件
 
 ```bash
-# 必填：大模型与向量化
+# 必填：主对话模型（chunxiao.ai 中转站，OpenAI 兼容协议，模型 claude-sonnet-5-5）
+export CHAT_RELAY_API_KEY=your-relay-key
+# 必填：DashScope（Embedding text-embedding-v4 / 多模态 qwen3-vl-plus）
 export DASHSCOPE_API_KEY=your-api-key
 
-# 可选：MCP SSE 路径（也可写在 application-local.yml）
-export MCP_AMAP_SSE_ENDPOINT=/your-modelscope-id/sse
+# 可选：MCP 端点（也可写在 application-local.yml）
+export MCP_AMAP_SSE_ENDPOINT=your-bailian-mcp-endpoint
 export MCP_TENCENT_CLS_SSE_ENDPOINT=/sse/your-tencent-cls-endpoint
 ```
 
-复制 `application-local.yml.example` → `application-local.yml`，填写 DashScope Key 与 MCP `sse-endpoint`（勿提交真实密钥）。
+复制 `application-local.yml.example` → `application-local.yml`，填写中转站 Key、DashScope Key 与 MCP endpoint（勿提交真实密钥）。Rerank 走**硅基流动**（`BAAI/bge-reranker-v2-m3`，免费），在 `application-local.yml` 配置 `rag.rerank.api-key`；Embedding 亦预留硅基流动备用通道（`BAAI/bge-m3`），详见该文件注释。
 
 ### application.yml 摘要
 
@@ -579,17 +587,25 @@ server:
 milvus:
   host: localhost
   port: 19530
+  # 或用 Zilliz Cloud 托管（优先于 host:port）：
+  # uri: "https://your-cluster.zilliz.com.cn"
+  # token: "your-token"
 
 spring:
   ai:
-    dashscope:
+    openai:                              # 主对话：中转站 claude-sonnet-5-5
+      api-key: ${CHAT_RELAY_API_KEY:}
+      base-url: https://chunxiao.ai
+    dashscope:                           # Embedding / 多模态
       api-key: ${DASHSCOPE_API_KEY:}
     mcp:
       client:
+        streamable-http:
+          connections:
+            amap-maps: { ... }           # 百炼 MCP 广场高德地图
         sse:
           connections:
             tencent-cls: { ... }
-            amap-maps: { ... }
 
 knowledge:
   indexed-directories:
@@ -604,22 +620,20 @@ rag:
 
 ### 服务器监控配置
 
-在云监控实例中确认 `labels.instance`（如 `127.0.0.1:9100`），再配置：
+基于**阿里云云监控 API**（无需自建 Prometheus / node_exporter / SSH 隧道）。创建具备云监控只读权限的 RAM 子账号后配置：
 
 ```yaml
-prometheus:
-  # 本机经 SSH 隧道：http://127.0.0.1:9090；同网直连实验室机：http://<LAB_SERVER_IP>:9090
-  base-url: http://127.0.0.1:9090
-  mock-enabled: false
-  fallback-mock-on-error: true
-
 server-monitor:
   enabled: true
-  mock-enabled: false          # true 时不连 Prometheus，返回演示数据
-  target-host: <LAB_SERVER_IP>  # 面板展示用主机名
-  instance-regex: "<NODE_EXPORTER_INSTANCE>"   # 如 <LAB_SERVER_IP>:9100，与云监控实例一致
+  mock-enabled: false          # true 时不连云监控，返回演示数据
+  target-host: <ECS_PUBLIC_IP>  # 面板展示用主机名
   refresh-seconds: 10
   display-timezone: Asia/Shanghai
+  # 云监控凭据（敏感项建议只写 application-local.yml，或用环境变量 ALIYUN_ACCESS_KEY_ID / ALIYUN_ACCESS_KEY_SECRET / ALIYUN_INSTANCE_ID）
+  aliyun-access-key-id: ""
+  aliyun-access-key-secret: ""
+  aliyun-region: cn-beijing    # ECS 所在地域
+  aliyun-instance-id: ""       # ECS 实例 ID，形如 i-xxxxxxxxxxxxxxxxx
   feishu-alert:
     enabled: false             # 敏感项请写在 application-local.yml 并设为 true
     webhook-url: ""
@@ -632,13 +646,14 @@ server-monitor:
 
 飞书 Webhook 与 `enabled: true` 建议只放在 **`application-local.yml`**（参考 `application-local.yml.example`），见 [§10](#10-飞书服务器监控告警推送)。
 
-**占位符说明**（请替换为你实验室实际值，勿将真实内网 IP 提交到公开仓库）：
+> 说明：`prometheus.mock-enabled` / `prometheus.fallback-mock-on-error` 配置仍保留，但仅作为告警查询的**降级开关**；工具名 `queryPrometheusAlerts` 为历史命名，内部已改为「拉取云监控快照、按阈值（CPU≥80% / 内存≥85% / 磁盘≥90% / 负载≥3）推导活跃告警」，不再连接 Prometheus 服务。
+
+**占位符说明**（请替换为你实验室实际值，勿将真实 IP 提交到公开仓库）：
 
 | 占位符 | 含义 |
 |--------|------|
-| `<LAB_SERVER_IP>` | 组内 Linux 监控机 IP（阿里云云监控所在主机） |
-| `<SSH_USER>` | 该机 SSH 登录用户名 |
-| `<NODE_EXPORTER_INSTANCE>` | 云监控实例中的 `instance` 标签，常见为 `<LAB_SERVER_IP>:9100` |
+| `<ECS_PUBLIC_IP>` | 被监控阿里云 ECS 的公网 IP（面板展示用） |
+| `aliyun-instance-id` | ECS 实例 ID，可在阿里云控制台实例列表查看，形如 `i-xxxxxxxxxxxxxxxxx` |
 
 ### AIOps / 日志相关
 
@@ -655,8 +670,9 @@ research-feed:
 ### 1. 环境准备
 
 ```bash
-export DASHSCOPE_API_KEY=your-api-key
-# 可选：配置 application-local.yml 中的 MCP
+export CHAT_RELAY_API_KEY=your-relay-key   # 主对话模型（中转站）
+export DASHSCOPE_API_KEY=your-api-key      # Embedding / 多模态
+# 可选：配置 application-local.yml 中的 MCP 与硅基流动 rerank.api-key
 ```
 
 ### 2. 启动应用
@@ -708,9 +724,9 @@ curl http://localhost:9900/api/server-monitor/snapshot
 | 现象 | 处理 |
 |------|------|
 | 组内文档搜不到 | 确认 Milvus 已启动；`make upload` 或 `knowledge.bootstrap-index-on-startup` |
-| 服务器监控无数据 | 检查云监控 / `instance-regex`；或临时 `server-monitor.mock-enabled: true` |
+| 服务器监控无数据 | 检查 RAM 凭据 / `aliyun-region` / `aliyun-instance-id`；ECS 是否已装云监控插件；或临时 `server-monitor.mock-enabled: true` |
 | 飞书未收到告警 | 确认 `application-local.yml` 中 `feishu-alert.enabled` 与 `webhook-url`；日志是否有「飞书磁盘/内存告警已启用/已推送」；磁盘是否单次超阈值、内存是否**连续**超阈值（需 ECS 已装云监控插件）；是否仍在冷却期内（默认 24 小时） |
-| 天气正常、路线失败 | 配置 `amap-maps` 的 MCP `sse-endpoint` |
+| 天气正常、路线失败 | 配置 `amap-maps` 的 MCP endpoint（百炼 Streamable HTTP） |
 | AIOps 报告无日志证据 | 当前多为 `cls.mock-enabled` 演示数据；需接入 CLS MCP |
 | 上传文件其他会话也能看到 | 上传时是否传了 `sessionId`；`knowledge.session-scoped-uploads` 是否为 true |
 
